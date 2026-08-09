@@ -1833,9 +1833,9 @@ FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
 EPDFAnnot_Flatten(FPDF_PAGE page, FPDF_ANNOTATION annot);
 
 // Experimental EmbedPDF Extension API.
-// Set an annotation's normal appearance (AP/N) from a page of another document.
-// The page's content stream and resources are deep-cloned into the annotation's
-// document as a Form XObject and set as the AP/N entry.
+// Set an annotation's normal appearance (AP/N) from a page. Cross-document
+// calls deep-clone the content and resources. Same-document calls preserve
+// indirect resource references while creating annotation-specific AP streams.
 //
 //   annot         - handle to the target annotation.
 //   src_doc       - handle to the source document containing the page.

@@ -4287,8 +4287,9 @@ EPDFAnnot_SetAppearanceFromPage(FPDF_ANNOTATION annot,
   if (content_data.empty())
     return false;
 
-  // Build a Form XObject stream in the source document so that
-  // AnnotAppearanceExporter can deep-clone it with all resource dependencies.
+  // Build a Form XObject stream in the source document. Cross-document calls
+  // import all dependencies, while same-document calls retain the existing
+  // indirect resource references for repeated AP updates.
   auto xobj_dict = pdfium::MakeRetain<CPDF_Dictionary>();
   xobj_dict->SetNewFor<CPDF_Name>(pdfium::annotation::kType, "XObject");
   xobj_dict->SetNewFor<CPDF_Name>(pdfium::annotation::kSubtype, "Form");
@@ -4303,13 +4304,19 @@ EPDFAnnot_SetAppearanceFromPage(FPDF_ANNOTATION annot,
       src_doc->NewIndirect<CPDF_Stream>(std::move(xobj_dict));
   src_stream->SetData(content_data);
 
-  // Clone the stream (and all its resource references) into dest_doc.
-  AnnotAppearanceExporter exporter(dest_doc, src_doc);
-  RetainPtr<CPDF_Stream> cloned_stream =
-      exporter.ExportFormXObject(src_stream);
-
-  // Clean up temporary object from source document.
-  src_doc->DeleteIndirectObject(src_stream->GetObjNum());
+  RetainPtr<CPDF_Stream> cloned_stream;
+  if (src_doc == dest_doc) {
+    // The temporary stream is already indirect in the target document. Its
+    // /Resources container is independent, but the Font, ToUnicode,
+    // CIDFont, FontDescriptor, FontFile2, ExtGState, and nested XObject
+    // entries remain references to the existing immutable objects.
+    cloned_stream = src_stream;
+  } else {
+    // Preserve the original safe import behavior for different documents.
+    AnnotAppearanceExporter exporter(dest_doc, src_doc);
+    cloned_stream = exporter.ExportFormXObject(src_stream);
+    src_doc->DeleteIndirectObject(src_stream->GetObjNum());
+  }
 
   if (!cloned_stream)
     return false;
@@ -4330,6 +4337,14 @@ EPDFAnnot_SetAppearanceFromPage(FPDF_ANNOTATION annot,
 
     if (!WrapAPContentIntoFormXObject(cloned_stream.Get(), dest_doc))
       return false;
+
+    // WrapAPContentIntoFormXObject() moves the imported page resources to the
+    // child Form stored as /Resources/XObject/EPDFWRAP.  The outer appearance
+    // must therefore invoke that Form; retaining the original operators here
+    // would leave their Font and ExtGState names unresolved in the outer
+    // resource scope after the source document is closed.
+    ByteString wrapper_content("q\n/EPDFWRAP Do\nQ\n");
+    cloned_stream->SetData(wrapper_content.unsigned_span());
   }
 
   // Set cloned stream as AP/N on the annotation.
